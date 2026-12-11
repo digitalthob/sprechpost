@@ -22,13 +22,11 @@ Deinstallieren: in der App oben rechts auf das Drei-Punkte-Menü → „Sprechpo
 
 Satzgrenzen lassen sich nachträglich in der Zeitleiste unter der Vorschau verschieben (Maus, oder Umschalt + Pfeiltasten).
 
-Das Geräusch der Leertaste oder des Klicks am Satzende senkt die App in der Aufnahme automatisch ab, solange an der Stelle nicht gesprochen wird.
+Das Geräusch der Leertaste oder des Klicks am Satzende senkt die App in der Aufnahme automatisch ab. Sie greift dabei nur in die Stille ein: Satzenden und Satzanfänge bleiben unverändert.
 
 **Mikrofon wählen:** In Schritt 4 stellst du ein, welches Mikrofon die App nutzt (z. B. Headset statt eingebautem Mikrofon). Mit „Testen“ siehst du am Pegel, ob es deine Stimme aufnimmt. Im Teleprompter lässt es sich vor dem Start noch umstellen. Die Wahl bleibt gespeichert; ist das Mikrofon nicht angeschlossen, nimmt die App den Systemstandard.
 
-**Pausen kürzen:** Pausen über einer Sekunde werden automatisch auf eine halbe Sekunde gekürzt (abschaltbar in Schritt 4). Die Untertitel wandern mit.
-
-**Tempo:** Unter der Zeitleiste lässt sich das Tempo auf 1,1×, 1,2×, 1,25× oder 1,5× stellen. Die Stimme wird schneller, aber nicht höher. Vorschau, Video und SRT-Datei nutzen das gewählte Tempo. Beides lässt sich jederzeit umstellen, ohne neu aufzunehmen.
+**Tempo:** Unter der Zeitleiste lässt sich das Tempo auf 1,1×, 1,2×, 1,25× oder 1,5× stellen. Die Stimme wird schneller, aber nicht höher. Vorschau, Video und SRT-Datei nutzen das gewählte Tempo. Das Tempo lässt sich jederzeit umstellen, ohne neu aufzunehmen.
 
 ## Barrierearm posten
 

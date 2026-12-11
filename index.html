@@ -353,7 +353,6 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
           <div class="meter" id="micMeter" hidden><i></i></div>
           <p class="hint" id="micHint"></p>
         </div>
-        <label class="switch"><input type="checkbox" id="optTrim"> Pausen über 1 Sekunde auf eine halbe Sekunde kürzen</label>
         <div class="row">
           <button class="btn rec" id="recBtn" type="button">Aufnahme starten</button>
         </div>
@@ -477,7 +476,7 @@ const LAYOUTS = { unten: 'unter dem Text', oben: 'oben im Bild' };
 const KEY = 'sprechpost:v1', KEY_PHOTO = 'sprechpost:photo';
 const defaults = {
   text: SAMPLE, sample: true, wave: 'balken', palette: 'mint', font: 'grotesk', size: 'M',
-  subStyle: 'box', layout: 'oben', name: '', progress: true, kenburns: true, burn: true, trim: true, speed: '1', mic: '', v: 3,
+  subStyle: 'box', layout: 'oben', name: '', progress: true, kenburns: true, burn: true, speed: '1', mic: '', v: 3,
   zoom: 1, fx: 0.5, fy: 0.5, offset: 0,
 };
 let settings = { ...defaults };
@@ -1322,8 +1321,6 @@ function buildLook() {
   const oz = $('#optZoom'); oz.checked = settings.kenburns;
   oz.addEventListener('change', () => { settings.kenburns = oz.checked; persist(); invalidateExport(); dirty = true; });
   radioGroup($('#speedSeg'), 'speed', { '1': '1,0×', '1.1': '1,1×', '1.2': '1,2×', '1.25': '1,25×', '1.5': '1,5×' }, String(settings.speed));
-  const ot = $('#optTrim'); ot.checked = settings.trim;
-  ot.addEventListener('change', () => { settings.trim = ot.checked; persist(); queueReprocess(); });
   const ob = $('#optBurn'); ob.checked = settings.burn;
   ob.addEventListener('change', () => { settings.burn = ob.checked; persist(); invalidateExport(); dirty = true; });
   drawTiles();
@@ -1543,24 +1540,30 @@ async function finishTake() {
   const tapped = Math.min(marks.length, S.segments.length);
   toast(tapped >= S.segments.length - 1 ? 'Aufnahme fertig. Schau dir die Vorschau an.' : 'Aufnahme fertig. Nicht getaktete Sätze wurden nach Textlänge verteilt.', 5200);
 }
-/* Tasten- und Klickgeräusche an den Tipp-Zeitpunkten absenken – nur dort, wo gerade nicht gesprochen wird */
+/* Tasten- und Klickgeräusche an den Tipp-Zeitpunkten absenken.
+   Abgesenkt wird nur die Stille um den Tipp: Die Absenkung endet, bevor der nächste Satz beginnt,
+   und beginnt erst, wenn der vorige zu Ende ist. Ein Klick ist kurz, Sprache hält mindestens 70 ms an. */
 function duckTaps(x, sr, taps) {
-  const win = Math.floor(sr * 0.02), n = Math.floor(x.length / win);
+  const fr = 0.01, win = Math.floor(sr * fr), n = Math.floor(x.length / win);
   if (!n || !taps.length) return 0;
   const r = new Float32Array(n);
   for (let w = 0; w < n; w++) { let e = 0; for (let i = w * win; i < (w + 1) * win; i++) e += x[i] * x[i]; r[w] = Math.sqrt(e / win); }
   const ref = Float32Array.from(r).sort()[Math.floor(0.9 * (n - 1))];   // typische Sprechlautstärke
   if (ref < 1e-4) return 0;
-  const fade = Math.floor(sr * 0.012);
+  const thr = ref * 0.1;                                                 // auch leise Anlaute (f, h, s) zählen als Sprache
+  const loud = (f) => f >= 0 && f < n && r[f] > thr;
+  const speechFrom = (f) => { for (let k = 0; k < 7; k++) if (!loud(f + k)) return false; return true; };
+  const speechUntil = (f) => { for (let k = 0; k < 4; k++) if (!loud(f - k)) return false; return true; };
+  const fade = Math.floor(sr * 0.008);
   let done = 0;
   for (const t of taps) {
-    const a = Math.max(0, Math.floor((t - 0.06) * sr)), b = Math.min(x.length, Math.floor((t + 0.30) * sr));
-    if (b - a < fade * 2) continue;
-    const fa = Math.floor(a / win), fb = Math.min(n, Math.ceil(b / win));
-    let loud = 0;
-    for (let f = fa; f < fb; f++) if (r[f] > ref * 0.3) loud++;
-    if (loud > (fb - fa) * 0.45) continue;                               // hier wird gesprochen: nichts anfassen
-    for (let i = a; i < b; i++) { const edge = Math.min(i - a, b - 1 - i); x[i] *= 1 - 0.94 * Math.min(1, edge / fade); }
+    const ft = Math.round(t / fr);
+    let a = Math.max(0, ft - 6), b = Math.min(n, ft + 30);              // 60 ms vor bis 300 ms nach dem Tipp
+    while (a < b && speechUntil(a)) a++;                                // voriger Satz läuft noch: warten
+    for (let f = a; f < b; f++) if (speechFrom(f)) { b = f - 3; break; } // nächster Satz beginnt: 30 ms vorher aufhören
+    if (b - a < 4) continue;
+    const s0 = a * win, s1 = b * win;
+    for (let i = s0; i < s1; i++) { const edge = Math.min(i - s0, s1 - 1 - i); x[i] *= 1 - 0.94 * Math.min(1, edge / fade); }
     done++;
   }
   return done;
@@ -1725,14 +1728,14 @@ $('#audioInput').addEventListener('change', async (e) => {
   }
 });
 
-/* Die Aufnahme bleibt als „Basis“ erhalten. Pausen-Kürzung und Tempo werden daraus berechnet,
-   sodass beides jederzeit umgestellt werden kann, ohne neu aufzunehmen. Satzgrenzen wandern mit. */
+/* Die Aufnahme bleibt als „Basis“ erhalten. Das Tempo wird daraus berechnet,
+   sodass es jederzeit umgestellt werden kann, ohne neu aufzunehmen. Satzgrenzen wandern mit. */
 async function setAudio(buf, marks, recorded, speech) {
   stopPlayback(false);
   $('#recStatus').hidden = false; $('#recStatus').textContent = 'Analysiere die Aufnahme …';
   await nextFrame();
-  const x = buf.getChannelData(0), dur = buf.duration;
-  S.base = { buf, cuts: findCuts(x, buf.sampleRate) };
+  const dur = buf.duration;
+  S.base = { buf };
   S.recorded = recorded; S.t = 0;
   let B;
   if (marks) B = boundsFromMarks(marks, dur, 0);
@@ -1744,9 +1747,9 @@ async function setAudio(buf, marks, recorded, speech) {
   invalidateExport(); syncRecUI(); dirty = true;
   if (window.innerWidth < 980) $('#screen').scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
 }
-function curProc() { return { trim: !!settings.trim, speed: Number(settings.speed) || 1 }; }
-function outToBase(t, proc) { t *= proc.speed; return proc.trim && S.base ? trimMapInv(t, S.base.cuts) : t; }
-function baseToOut(t, proc) { return (proc.trim && S.base ? trimMapFwd(t, S.base.cuts) : t) / proc.speed; }
+function curProc() { return { speed: Number(settings.speed) || 1 }; }
+function outToBase(t, proc) { return t * proc.speed; }
+function baseToOut(t, proc) { return t / proc.speed; }
 function fixBounds(B, dur) {
   B[0] = 0; B[B.length - 1] = dur;
   for (let i = 1; i < B.length - 1; i++) B[i] = clamp(B[i], B[i - 1] + 0.12, dur - 0.12 * (B.length - 1 - i));
@@ -1757,7 +1760,6 @@ async function buildAudio(baseBounds, baseT = 0) {
   S.processing = true; updateExportState(); $('.tempo').classList.add('busy');
   try {
     let x = src.getChannelData(0);
-    if (proc.trim && S.base.cuts.length) x = applyCuts(x, sr, S.base.cuts);
     if (proc.speed !== 1) {
       $('#recStatus').hidden = false; $('#recStatus').textContent = `Berechne Tempo ${fmtSpeed(proc.speed)} …`;
       x = await timeStretch(x, sr, proc.speed);
@@ -1789,61 +1791,6 @@ async function queueReprocess() {
   reprocBusy = false;
 }
 function fmtSpeed(v) { return String(v).replace('.', ',') + (String(v).includes('.') ? '' : ',0') + '×'; }
-
-/* --- Lange Pausen finden: Stille über 1 s wird auf 0,5 s gekürzt (je 0,25 s bleiben vor und nach der Lücke) --- */
-const PAUSE_MAX = 1.0, PAUSE_KEEP = 0.5;
-function findCuts(x, sr) {
-  const win = Math.floor(sr * 0.02), n = Math.floor(x.length / win);
-  if (n < 10) return [];
-  const r = new Float32Array(n);
-  for (let w = 0; w < n; w++) { let e = 0; for (let i = w * win; i < (w + 1) * win; i++) e += x[i] * x[i]; r[w] = Math.sqrt(e / win); }
-  const sorted = Float32Array.from(r).sort();
-  const ref = sorted[Math.floor(0.9 * (n - 1))], floor = sorted[Math.floor(0.1 * (n - 1))];
-  if (ref < 1e-4) return [];
-  const thr = Math.min(ref * 0.2, Math.max(ref * 0.05, floor * 3));
-  const quiet = new Uint8Array(n);
-  for (let w = 0; w < n; w++) quiet[w] = r[w] < thr ? 1 : 0;
-  // einzelne kurze Ausreißer (Atmer, Knackser bis 60 ms) in der Stille zählen als Stille
-  for (let w = 1; w < n - 1; w++) if (!quiet[w]) {
-    let e = w; while (e < n && !quiet[e] && e - w < 3) e++;
-    if (e < n && quiet[e] && e - w <= 3 && quiet[w - 1]) for (let k = w; k < e; k++) quiet[k] = 2;
-  }
-  const minRun = Math.round(PAUSE_MAX / 0.02), cuts = [], tw = win / sr;
-  for (let w = 0; w < n;) {
-    if (!quiet[w]) { w++; continue; }
-    let e = w; while (e < n && quiet[e]) e++;
-    if (e - w >= minRun) cuts.push({ s: w * tw + PAUSE_KEEP / 2, e: e * tw - PAUSE_KEEP / 2 });
-    w = e;
-  }
-  return cuts;
-}
-function applyCuts(x, sr, cuts) {
-  let keep = x.length;
-  for (const c of cuts) keep -= Math.floor(c.e * sr) - Math.floor(c.s * sr);
-  const out = new Float32Array(keep), fade = Math.floor(sr * 0.01);
-  let o = 0, from = 0;
-  const copy = (a, b, fin, fout) => {
-    for (let i = a; i < b; i++) {
-      let g = 1;
-      if (fin && i - a < fade) g = (i - a) / fade;
-      if (fout && b - 1 - i < fade) g = Math.min(g, (b - 1 - i) / fade);
-      out[o++] = x[i] * g;
-    }
-  };
-  cuts.forEach((c, k) => { const a = Math.floor(c.s * sr); copy(from, a, k > 0, true); from = Math.floor(c.e * sr); });
-  copy(from, x.length, cuts.length > 0, false);
-  return o === out.length ? out : out.subarray(0, o);
-}
-function trimMapFwd(t, cuts) {
-  let rem = 0;
-  for (const c of cuts) { if (t >= c.e) rem += c.e - c.s; else { if (t > c.s) rem += t - c.s; break; } }
-  return t - rem;
-}
-function trimMapInv(t, cuts) {
-  let add = 0;
-  for (const c of cuts) { if (t > c.s - add + 1e-6) add += c.e - c.s; else break; }
-  return t + add;
-}
 
 /* --- Tempo ohne Tonhöhenänderung: WSOLA (überlappende Fenster, an der ähnlichsten Stelle angesetzt) --- */
 async function timeStretch(x, sr, speed) {
@@ -1890,11 +1837,8 @@ function syncRecUI() {
   if (has) {
     st.innerHTML = '';
     const b = document.createElement('b'); b.textContent = fmtTime(S.dur);
-    const proc = S.proc || curProc(), cuts = S.base ? S.base.cuts : [];
-    const saved = cuts.reduce((a, c) => a + c.e - c.s, 0);
-    let extra = '';
-    if (cuts.length) extra += proc.trim ? ` · ${cuts.length} ${cuts.length === 1 ? 'lange Pause' : 'lange Pausen'} gekürzt (−${saved.toFixed(1).replace('.', ',')} s)` : ` · ${cuts.length} lange ${cuts.length === 1 ? 'Pause' : 'Pausen'} nicht gekürzt`;
-    if (proc.speed !== 1) extra += ` · Tempo ${fmtSpeed(proc.speed)}`;
+    const proc = S.proc || curProc();
+    const extra = proc.speed !== 1 ? ` · Tempo ${fmtSpeed(proc.speed)}` : '';
     st.append(S.recorded ? 'Aufnahme ' : 'Audiodatei ', b, ` · ${S.segments.length} ${S.segments.length === 1 ? 'Satz' : 'Sätze'}${extra}. Mit ▶ unter der Vorschau anhören.`);
   }
   updateExportState();

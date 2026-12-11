@@ -1,5 +1,5 @@
 /* Sprechpost – Offline-Speicher. Version ergibt sich aus dem Inhalt der Dateien. */
-const CACHE = 'sprechpost-25c0e13dd6';
+const CACHE = 'sprechpost-9e7ba99fff';
 const ASSETS = [
   "./",
   "index.html",
