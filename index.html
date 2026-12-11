@@ -130,6 +130,17 @@ textarea, input[type="text"] {
   padding: 10px 12px; line-height: 1.5;
 }
 textarea { min-height: 170px; resize: vertical; }
+select {
+  min-width: 0; max-width: 100%; border: 1px solid var(--line); border-radius: 8px; background: var(--bg);
+  padding: 8px 32px 8px 12px; line-height: 1.4; cursor: pointer; appearance: none; -webkit-appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: calc(100% - 17px) 55%, calc(100% - 12px) 55%; background-size: 5px 5px; background-repeat: no-repeat;
+}
+.mic-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 10px; align-items: center; }
+.mic-row select { width: 100%; }
+.meter { height: 8px; border-radius: 99px; background: var(--line); overflow: hidden; }
+.meter > i { display: block; height: 100%; width: 0%; background: var(--ok); transition: width 60ms linear; }
+.meter.hot > i { background: var(--rec); }
 
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
 .btn {
@@ -214,6 +225,9 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 .pr-time { font: 400 14px var(--f-mono); font-variant-numeric: tabular-nums; color: #fff; }
 #prWave { width: 180px; height: 36px; display: block; }
 .pr-count { font: 400 12px var(--f-mono); color: #b9b1c1; margin-left: auto; }
+.pr-mic { max-width: min(320px, 100%); background-color: #1a161e; color: #eee; border-color: #3a333f; padding: 6px 30px 6px 10px; font-size: 13px;
+  background-image: linear-gradient(45deg, transparent 50%, #b9b1c1 50%), linear-gradient(135deg, #b9b1c1 50%, transparent 50%); color-scheme: dark; }
+.pr-mic:disabled { opacity: 0.45; cursor: not-allowed; }
 .pr-x { background: transparent; border: 1px solid #3a333f; color: #ddd; border-radius: 8px; padding: 6px 12px; cursor: pointer; }
 .pr-stage { display: grid; align-content: center; gap: clamp(14px, 3vh, 30px); max-width: 980px; width: 100%; margin: 0 auto; padding: 20px 0; cursor: pointer; user-select: none; -webkit-user-select: none; position: relative; overflow: hidden; }
 .pr-stage p { margin: 0; text-wrap: balance; }
@@ -330,6 +344,15 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
       <article class="step" id="stepRec">
         <div class="step-h"><span class="step-n">4</span><h2>Einsprechen</h2><span class="meta" id="recMeta"></span></div>
         <p class="hint">Der Teleprompter zeigt deinen Text Satz für Satz. Drück am Ende jedes Satzes die Leertaste oder tippe auf den Bildschirm. So wissen die Untertitel, wann der nächste Satz beginnt.</p>
+        <div class="field">
+          <label class="label" for="micSel">Mikrofon</label>
+          <div class="mic-row">
+            <select id="micSel"><option value="">Systemstandard</option></select>
+            <button class="btn small" id="micTest" type="button">Testen</button>
+          </div>
+          <div class="meter" id="micMeter" hidden><i></i></div>
+          <p class="hint" id="micHint"></p>
+        </div>
         <label class="switch"><input type="checkbox" id="optTrim"> Pausen über 1 Sekunde auf eine halbe Sekunde kürzen</label>
         <div class="row">
           <button class="btn rec" id="recBtn" type="button">Aufnahme starten</button>
@@ -388,6 +411,7 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
     <span class="pr-time" id="prTime">00:00.0</span>
     <canvas id="prWave" width="360" height="72" aria-hidden="true"></canvas>
     <span class="pr-count" id="prCount"></span>
+    <select class="pr-mic" id="prMic" aria-label="Mikrofon"></select>
     <button class="pr-x" id="prCancel" type="button">Abbrechen</button>
   </div>
   <div class="pr-stage" id="prStage">
@@ -453,7 +477,7 @@ const LAYOUTS = { unten: 'unter dem Text', oben: 'oben im Bild' };
 const KEY = 'sprechpost:v1', KEY_PHOTO = 'sprechpost:photo';
 const defaults = {
   text: SAMPLE, sample: true, wave: 'balken', palette: 'mint', font: 'grotesk', size: 'M',
-  subStyle: 'box', layout: 'oben', name: '', progress: true, kenburns: true, burn: true, trim: true, speed: '1', v: 3,
+  subStyle: 'box', layout: 'oben', name: '', progress: true, kenburns: true, burn: true, trim: true, speed: '1', mic: '', v: 3,
   zoom: 1, fx: 0.5, fy: 0.5, offset: 0,
 };
 let settings = { ...defaults };
@@ -1333,6 +1357,7 @@ async function openPrompter(mode) {
   stopPlayback();
   Object.assign(P, { mode, phase: 'ready', marks: [], taps: [], idx: 0, chunks: [] });
   pr.hidden = false; document.body.style.overflow = 'hidden'; $('.wrap').inert = true;
+  $('#toast').hidden = true;
   document.activeElement?.blur(); pr.focus();
   $('#prLamp').classList.toggle('tap', mode === 'tap');
   $('#prMsg').textContent = '';
@@ -1340,28 +1365,45 @@ async function openPrompter(mode) {
   const c = ctx(); try { await c.resume(); } catch (e) {}
   P.analyser = c.createAnalyser(); P.analyser.fftSize = 2048; P.analyser.smoothingTimeConstant = 0.6;
   if (mode === 'record') {
+    stopMicTest();
     if (!navigator.mediaDevices?.getUserMedia) {
       prError('Dieser Browser gibt hier kein Mikrofon frei. Öffne die Datei in Chrome oder Edge, oder nimm mit einer anderen App auf und nutze „Audiodatei laden“.');
       return;
     }
-    try {
-      P.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
-    } catch (e) {
-      prError('Kein Zugriff aufs Mikrofon. Erlaube den Zugriff im Browser (Symbol links in der Adressleiste) und starte noch einmal.');
-      return;
-    }
-    if (P.phase === 'closed') { stopStream(); return; }
-    P.source = c.createMediaStreamSource(P.stream);
-    P.proc = c.createScriptProcessor(2048, 1, 1);
-    P.mute = c.createGain(); P.mute.gain.value = 0;
-    P.source.connect(P.analyser); P.source.connect(P.proc); P.proc.connect(P.mute); P.mute.connect(c.destination);
-    P.proc.onaudioprocess = (e) => { if (P.phase === 'run' || P.phase === 'done') P.chunks.push(new Float32Array(e.inputBuffer.getChannelData(0))); };
-    $('#prMsg').textContent = 'Mikrofon ist bereit. Sprich kurz etwas: Die Animation oben sollte ausschlagen.';
-    renderPrompter();
+    await startPrompterMic();
   } else {
     $('#prMsg').textContent = 'Deine Aufnahme läuft gleich ab. Drück am Ende jedes Satzes die Leertaste.';
   }
   cancelAnimationFrame(P.raf); P.raf = requestAnimationFrame(prLoop);
+}
+/* Mikrofon für den Teleprompter öffnen – auch erneut, wenn im Teleprompter ein anderes gewählt wird */
+let micToken = 0;
+async function startPrompterMic() {
+  const token = ++micToken;
+  stopStream(); renderPrompter();
+  $('#prMsg').textContent = 'Verbinde Mikrofon …';
+  let res;
+  try { res = await openMic(); }
+  catch (e) {
+    if (token !== micToken) return;
+    prError(micErrorText(e));
+    return;
+  }
+  if (token !== micToken || P.phase === 'closed' || P.mode !== 'record') { res.stream.getTracks().forEach(t => t.stop()); return; }
+  const c = ctx();
+  P.stream = res.stream;
+  P.source = c.createMediaStreamSource(P.stream);
+  P.proc = c.createScriptProcessor(2048, 1, 1);
+  P.mute = c.createGain(); P.mute.gain.value = 0;
+  P.source.connect(P.analyser); P.source.connect(P.proc); P.proc.connect(P.mute); P.mute.connect(c.destination);
+  P.proc.onaudioprocess = (e) => { if (P.phase === 'run' || P.phase === 'done') P.chunks.push(new Float32Array(e.inputBuffer.getChannelData(0))); };
+  const track = P.stream.getAudioTracks()[0];
+  track.onended = () => { if (P.stream && P.stream.getAudioTracks()[0] === track && P.phase === 'ready') startPrompterMic(); };
+  await fillMicSelects(track);
+  $('#prMain').disabled = false;
+  $('#prMsg').textContent = (res.fellBack ? 'Das gewählte Mikrofon ist nicht verbunden. ' : '') +
+    `Aufnahme über: ${cleanMicLabel(track.label) || 'Systemstandard'}. Sprich kurz etwas: Die Animation oben sollte ausschlagen. Falsches Mikrofon? Oben rechts umstellen.`;
+  renderPrompter();
 }
 function prError(msg) {
   $('#prMsg').textContent = msg; $('#prMain').disabled = true;
@@ -1382,6 +1424,8 @@ function renderPrompter() {
     : P.phase === 'run' ? (P.idx >= n - 1 ? 'Fertig' : 'Satz fertig') : P.phase === 'done' ? 'Wird verarbeitet …' : '…';
   $('#prBack').disabled = !(P.phase === 'run' && P.idx > 0);
   $('#prStop').disabled = P.phase !== 'run';
+  $('#prMic').hidden = P.mode !== 'record';
+  $('#prMic').disabled = P.phase !== 'ready';
 }
 function prLoop() {
   if (pr.hidden) return;
@@ -1543,6 +1587,7 @@ document.addEventListener('keydown', (e) => {
     if (e.key === ' ' && S.audio && document.activeElement === document.body) { e.preventDefault(); togglePlay(); }
     return;
   }
+  if (e.target.id === 'prMic' && e.key !== 'Escape') return;
   if (e.key === ' ' || e.key === 'Enter' || e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === 'PageDown') {
     if (e.target.id === 'prCancel' && e.key === 'Enter') return;
     e.preventDefault(); if (!e.repeat) mark();
@@ -1553,6 +1598,113 @@ document.addEventListener('keydown', (e) => {
     if (P.phase === 'run') { noteTap(); finishTake(); } else { closePrompter(); }
   }
 }, true);
+
+/* ================================================================
+   Mikrofon-Auswahl
+   ================================================================ */
+function micConstraints(useChoice = true) {
+  const c = { echoCancellation: false, noiseSuppression: true, autoGainControl: true, channelCount: 1 };
+  if (useChoice && settings.mic) c.deviceId = { exact: settings.mic };
+  return c;
+}
+async function openMic() {
+  try {
+    return { stream: await navigator.mediaDevices.getUserMedia({ audio: micConstraints(true) }), fellBack: false };
+  } catch (e) {
+    if (settings.mic && ['OverconstrainedError', 'NotFoundError', 'NotReadableError', 'AbortError'].includes(e.name)) {
+      return { stream: await navigator.mediaDevices.getUserMedia({ audio: micConstraints(false) }), fellBack: true };
+    }
+    throw e;
+  }
+}
+function micErrorText(e) {
+  if (e && e.name === 'NotAllowedError') return 'Kein Zugriff aufs Mikrofon. Erlaube den Zugriff im Browser (Symbol links in der Adressleiste) und versuche es noch einmal.';
+  if (e && e.name === 'NotFoundError') return 'Es wurde kein Mikrofon gefunden. Schließ eins an oder prüfe in den Systemeinstellungen unter „Ton“, ob eins aktiv ist.';
+  if (e && e.name === 'NotReadableError') return 'Das Mikrofon ist gerade belegt, vermutlich von einer anderen App (z. B. Teams oder Zoom). Schließ sie und versuche es noch einmal.';
+  return 'Das Mikrofon ließ sich nicht öffnen. Wähle ein anderes oder versuche es noch einmal.';
+}
+function cleanMicLabel(l) { return (l || '').replace(/^(?:Default|Standard|Communications|Kommunikation)\s*[-–:]\s*/i, '').replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)\s*$/i, '').trim(); }
+let micList = [];
+async function fillMicSelects(activeTrack) {
+  if (!navigator.mediaDevices?.enumerateDevices) return;
+  let devs = [];
+  try { devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput'); } catch (e) {}
+  const def = devs.find(d => d.deviceId === 'default');
+  micList = devs.filter(d => d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications');
+  const named = devs.some(d => d.label);
+  const defLabel = def && def.label ? `Systemstandard (${cleanMicLabel(def.label)})` : 'Systemstandard';
+  const known = micList.some(d => d.deviceId === settings.mic);
+  const active = activeTrack ? activeTrack.getSettings().deviceId : null;
+  for (const sel of [$('#micSel'), $('#prMic')]) {
+    sel.innerHTML = '';
+    sel.append(new Option(defLabel, ''));
+    micList.forEach((d, i) => sel.append(new Option(cleanMicLabel(d.label) || `Mikrofon ${i + 1}`, d.deviceId)));
+    if (settings.mic && !known && named) sel.append(new Option('Gewähltes Mikrofon (nicht verbunden)', settings.mic));
+    sel.value = settings.mic || '';
+  }
+  if (active && settings.mic && active !== settings.mic && micList.some(d => d.deviceId === active)) $('#prMic').value = active;
+  $('#micTest').textContent = micTest ? 'Test beenden' : (named ? 'Testen' : 'Mikrofone anzeigen');
+  $('#micHint').textContent = !navigator.mediaDevices?.getUserMedia ? 'Dieser Browser gibt hier kein Mikrofon frei.'
+    : !named ? 'Die Namen der Mikrofone zeigt der Browser erst, wenn du den Zugriff einmal erlaubst.'
+    : settings.mic && !known ? 'Das gewählte Mikrofon ist gerade nicht verbunden. Bis dahin nimmt die App den Systemstandard.'
+    : micTest ? 'Sprich ein paar Worte. Der Balken sollte deutlich ausschlagen, aber nicht dauerhaft rot werden.'
+    : `${micList.length} ${micList.length === 1 ? 'Mikrofon' : 'Mikrofone'} gefunden. Mit „Testen“ siehst du, ob das gewählte deine Stimme aufnimmt.`;
+}
+function chooseMic(id) {
+  settings.mic = id; persist();
+  $('#micSel').value = id; $('#prMic').value = id;
+}
+$('#micSel').addEventListener('change', (e) => {
+  chooseMic(e.target.value);
+  fillMicSelects();
+  if (micTest) startMicTest();
+});
+$('#prMic').addEventListener('change', (e) => {
+  chooseMic(e.target.value);
+  if (P.phase === 'ready' && P.mode === 'record') startPrompterMic();
+  pr.focus();
+});
+navigator.mediaDevices?.addEventListener?.('devicechange', () => {
+  fillMicSelects(P.stream ? P.stream.getAudioTracks()[0] : undefined);
+});
+
+/* Pegel-Test in Schritt 4 */
+let micTest = null;
+async function startMicTest() {
+  stopMicTest();
+  const token = {}; micTest = token;
+  $('#micTest').textContent = 'Test beenden';
+  let res;
+  try { res = await openMic(); }
+  catch (e) { if (micTest === token) { micTest = null; fillMicSelects(); $('#micHint').textContent = micErrorText(e); } return; }
+  if (micTest !== token) { res.stream.getTracks().forEach(t => t.stop()); return; }
+  const c = ctx(); try { await c.resume(); } catch (e) {}
+  const src = c.createMediaStreamSource(res.stream), an = c.createAnalyser();
+  an.fftSize = 1024; src.connect(an);
+  Object.assign(token, { stream: res.stream, src, an, until: performance.now() + 30000 });
+  $('#micMeter').hidden = false;
+  await fillMicSelects(res.stream.getAudioTracks()[0]);
+  if (res.fellBack) $('#micHint').textContent = 'Das gewählte Mikrofon ist nicht verbunden. Der Test läuft mit dem Systemstandard.';
+  const buf = new Float32Array(an.fftSize); let lvl = 0;
+  const tick = () => {
+    if (micTest !== token) return;
+    an.getFloatTimeDomainData(buf);
+    let pk = 0, e = 0; for (const v of buf) { e += v * v; pk = Math.max(pk, Math.abs(v)); }
+    const db = 20 * Math.log10(Math.sqrt(e / buf.length) + 1e-9);
+    const v = clamp((db + 60) / 54, 0, 1); lvl = v > lvl ? v : lvl * 0.88 + v * 0.12;
+    const m = $('#micMeter'); m.firstElementChild.style.width = (lvl * 100).toFixed(1) + '%'; m.classList.toggle('hot', pk > 0.97);
+    if (performance.now() > token.until) { stopMicTest(); return; }
+    token.raf = requestAnimationFrame(tick);
+  };
+  token.raf = requestAnimationFrame(tick);
+}
+function stopMicTest() {
+  const t = micTest; micTest = null;
+  if (t) { cancelAnimationFrame(t.raf); try { t.src?.disconnect(); } catch (e) {} t.stream?.getTracks().forEach(x => x.stop()); }
+  $('#micMeter').hidden = true;
+  if (t) fillMicSelects();
+}
+$('#micTest').addEventListener('click', () => { if (micTest) stopMicTest(); else startMicTest(); });
 
 /* Audiodatei laden */
 $('#audioInput').addEventListener('change', async (e) => {
@@ -1977,6 +2129,7 @@ function init() {
     if (d) { const img = new Image(); img.onload = () => setPhoto(img, false); img.src = d; }
   } catch (e) {}
   syncPhotoUI(); syncRecUI();
+  fillMicSelects();
   const mq = window.matchMedia('(prefers-color-scheme: dark)');
   mq.addEventListener?.('change', () => { readColors(); dirty = true; });
   new MutationObserver(() => { readColors(); dirty = true; }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
